@@ -6,7 +6,7 @@ import { api, apiError } from "../lib/api";
 import { Alert, Button, Card, EmptyState, Field, Input, LoadingBlock, Modal, Select, cx } from "../components/ui";
 import type { Engagement, EngagementProcess, Meta } from "./types";
 import { EngagementModal } from "./Engagements";
-import { ProgressLegend, Stat, StatusBadge, TestProgress, fmtDate, useMeta } from "./shared";
+import { ProgressLegend, Stat, StatusBadge, TestProgress, fmtDate, humanize, useMeta } from "./shared";
 import type { ReportData, ReportDetails } from "./reports/types";
 import { ReportDetailsModal } from "./ReportDetailsModal";
 
@@ -71,7 +71,7 @@ export default function EngagementDetail() {
             <h1 className="text-xl font-semibold tracking-tight">{e.client?.name}</h1>
             <StatusBadge status={e.status} />
           </div>
-          <p className="mt-1 text-sm text-ink-2">{e.label} · <span className="capitalize">{e.frequency}</span></p>
+          <p className="mt-1 text-sm text-ink-2">{e.label} · <span>{humanize(e.frequency)}</span></p>
           <p className="text-xs text-muted">{fmtDate(e.period_start)} – {fmtDate(e.period_end)}</p>
         </div>
         {can_manage && (

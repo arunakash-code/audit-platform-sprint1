@@ -29,6 +29,10 @@ export const ratingOf = (q: QueryRow) => cap(q.risk_rating ?? "low") as Rating;
 export const statusOf = (q: QueryRow) =>
   q.query_status === "closed" ? `Closed (retested on ${dmy(q.closed_at)})` : q.retests.length ? "In progress" : "Open";
 
+/** "quarterly audit", "half-yearly audit" or "annual audit", from the engagement's frequency. */
+export const nextAudit = (r: ReportData) =>
+  `${{ quarterly: "quarterly", half_yearly: "half-yearly", annual: "annual" }[r.engagement.frequency] ?? "periodic"} audit`;
+
 export function summarize(r: ReportData) {
   const e = r.engagement;
   const d = r.details;
@@ -72,7 +76,7 @@ export function summarize(r: ReportData) {
         : `Based on the work performed, internal controls over ${area} are generally adequate, except for the observations noted above.`,
     obs.length ? `Key areas needing attention: ${obs.slice(0, 3).map((q) => lowerFirst(q.control_title ?? "")).join("; ")}.` : "",
     obs.length
-      ? `${agreed === obs.length ? "Management has agreed to the action plan, and the" : "The"} status of open observations will be reviewed in the next quarterly audit and reported to the Audit Committee.`
+      ? `${agreed === obs.length ? "Management has agreed to the action plan, and the" : "The"} status of open observations will be reviewed in the next ${nextAudit(r)} and reported to the Audit Committee.`
       : "",
   ].filter(Boolean).join(" ");
 

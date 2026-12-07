@@ -51,7 +51,7 @@ export default function AuditDashboard() {
             </Select>
             <Select aria-label="Period" value={f.period ?? ""} onChange={(e) => set("period", e.target.value)} className="w-32">
               <option value="">All periods</option>
-              {["Q1", "Q2", "Q3", "Q4"].map((q) => <option key={q} value={q}>{q}</option>)}
+              {["Q1", "Q2", "Q3", "Q4", "H1", "H2"].map((q) => <option key={q} value={q}>{q === "H1" ? "H1 (half-year)" : q === "H2" ? "H2 (half-year)" : q}</option>)}
               <option value="FY">Full year</option>
             </Select>
             <Select aria-label="Client" value={String(f.client_id ?? "")} onChange={(e) => set("client_id", e.target.value)} className="w-52">

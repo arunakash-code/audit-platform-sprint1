@@ -6,7 +6,7 @@ import { api, apiError, type ValidationErrors } from "../lib/api";
 import { useCan } from "../admin/auth";
 import { Alert, Button, Card, EmptyState, Field, Input, LoadingBlock, Modal, PageHeader, Select, Textarea, cx } from "../components/ui";
 import type { Engagement, Meta } from "./types";
-import { StatusBadge, TestProgress, fmtDate, useMeta } from "./shared";
+import { StatusBadge, TestProgress, fmtDate, humanize, useMeta } from "./shared";
 
 export default function Engagements() {
   const can = useCan();
@@ -61,7 +61,7 @@ export default function Engagements() {
                 return (
                   <tr key={e.id} className="hover:bg-paper/60">
                     <td className="px-5 py-3"><Link to={`/app/engagements/${e.id}`} className="font-medium hover:text-accent">{e.client?.name}</Link></td>
-                    <td className="px-3 py-3"><Link to={`/app/engagements/${e.id}`} className="hover:text-accent">{e.label}</Link><p className="text-xs text-muted capitalize">{e.frequency}</p></td>
+                    <td className="px-3 py-3"><Link to={`/app/engagements/${e.id}`} className="hover:text-accent">{e.label}</Link><p className="text-xs text-muted">{humanize(e.frequency)}</p></td>
                     <td className="px-3 py-3 text-xs text-muted">{fmtDate(e.period_start)} – {fmtDate(e.period_end)}</td>
                     <td className="px-3 py-3 tabular-nums">{e.processes_completed}/{e.processes_count} done</td>
                     <td className="px-3 py-3"><div className="flex items-center gap-2"><TestProgress counts={counts} /><span className="shrink-0 text-xs tabular-nums text-muted">{counts.tested}/{counts.total}</span></div></td>
@@ -122,7 +122,11 @@ export function EngagementModal({ open, onClose, meta, engagement }: { open: boo
   });
 
   const periods = meta.options.periods[form.frequency] ?? [];
-  const setFreq = (frequency: string) => setForm((f) => ({ ...f, frequency, period: frequency === "annual" ? "FY" : f.period === "FY" ? "Q1" : f.period }));
+  // Keep the period when it still fits the new frequency, otherwise take the first one.
+  const setFreq = (frequency: string) => setForm((f) => {
+    const options = meta.options.periods[frequency] ?? [];
+    return { ...f, frequency, period: options.includes(f.period) ? f.period : options[0] ?? "" };
+  });
 
   return (
     <Modal open={open} onClose={onClose} title={engagement ? "Edit engagement" : "New engagement"} wide>
@@ -148,7 +152,7 @@ export function EngagementModal({ open, onClose, meta, engagement }: { open: boo
 
         <div className="grid gap-4 sm:grid-cols-2">
           <Choice label="Type of audit" value={form.audit_type} onChange={(v) => setForm({ ...form, audit_type: v })} options={[["internal", "Internal"], ["statutory", "Statutory"]]} />
-          <Choice label="Frequency" value={form.frequency} onChange={setFreq} options={[["quarterly", "Quarterly"], ["annual", "Annual"]]} />
+          <Choice label="Frequency" value={form.frequency} onChange={setFreq} options={[["quarterly", "Quarterly"], ["half_yearly", "Half-yearly"], ["annual", "Annual"]]} />
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -179,10 +183,10 @@ function Choice({ label, value, onChange, options }: { label: string; value: str
   return (
     <fieldset>
       <legend className="mb-1.5 text-xs font-medium text-ink-2">{label}</legend>
-      <div className="grid grid-cols-2 gap-1 rounded-lg border border-line bg-paper-2 p-1">
+      <div className="grid gap-1 rounded-lg border border-line bg-paper-2 p-1" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }}>
         {options.map(([v, l]) => (
           <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)}
-            className={cx("h-8 rounded-md text-sm", value === v ? "bg-white font-medium shadow-sm" : "text-muted hover:text-ink")}>{l}</button>
+            className={cx("h-8 whitespace-nowrap rounded-md px-1 text-sm", value === v ? "bg-white font-medium shadow-sm" : "text-muted hover:text-ink")}>{l}</button>
         ))}
       </div>
     </fieldset>

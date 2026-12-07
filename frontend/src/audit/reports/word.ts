@@ -201,6 +201,10 @@ export async function downloadWordReport(r: ReportData) {
     const rating = ratingOf(q);
     const sample = q.population != null ? `${q.sample_size} of ${q.population}` : `${q.sample_size}`;
     const response = [q.management_agreement ? AGREEMENT[q.management_agreement] : null, q.management_response].filter(Boolean).join(" — ");
+    // Several failed checks: list each check's person and date.
+    const perCheck = (q.failed_checks?.length ?? 0) > 1 ? q.failed_checks! : null;
+    const responsible = perCheck ? perCheck.map((c) => `Check ${c.n}: ${c.responsible_person ?? "—"}`).join("\n") : q.responsible_person ?? "—";
+    const timeline = perCheck ? perCheck.map((c) => `Check ${c.n}: ${dmy(c.target_date)}`).join("\n") : dmy(q.target_date);
     const retests = q.retests.length
       ? "\n" + q.retests.map((t) => `Retest ${dmy(t.at)} by ${t.by}: ${t.result === "pass" ? "passed" : "failed"} — ${t.notes}`).join("\n")
       : "";
@@ -212,12 +216,14 @@ export async function downloadWordReport(r: ReportData) {
         row([labelCell("Background"), cell(
           `${q.control_code ?? ""} — ${q.control_title ?? ""}.${q.control_description ? ` ${q.control_description}` : ""} ` +
           `Sample tested: ${sample} items. Query reference ${q.reference}.`, { width: 72 })]),
-        row([labelCell("Issue / Finding"), cell(`${q.failure_reason ?? "—"}\nExceptions: ${q.failed_samples} of ${q.sample_size} samples tested.`, { width: 72 })]),
+        row([labelCell("Issue / Finding"), cell(`${q.failure_reason ?? "—"}\nExceptions: ${perCheck
+          ? perCheck.map((c) => `check ${c.n} — ${c.failed_samples} of ${c.sample_size ?? "—"}`).join("; ") + " samples tested."
+          : `${q.failed_samples} of ${q.sample_size} samples tested.`}`, { width: 72 })]),
         row([labelCell("Risk / Impact"), cell(q.risk_description || `Risk that ${lowerFirst(q.risk_title ?? "the control objective is not met")}.`, { width: 72 })]),
         row([labelCell("Recommendation"), cell(q.recommendation || `Ensure the control "${q.control_title}" operates consistently as designed, and remediate the ${plural(q.failed_samples ?? 0, "exception")} identified.`, { width: 72 })]),
         row([labelCell("Management Response"), cell(response || "—", { width: 72 })]),
-        row([labelCell("Responsible Person"), cell(q.responsible_person ?? "—", { width: 72 })]),
-        row([labelCell("Timeline (Target Date)"), cell(dmy(q.target_date), { width: 72 })]),
+        row([labelCell("Responsible Person"), cell(responsible, { width: 72 })]),
+        row([labelCell("Timeline (Target Date)"), cell(timeline, { width: 72 })]),
         row([labelCell("Status"), cell(statusOf(q) + retests, { width: 72 })]),
       ]),
       spacer(),

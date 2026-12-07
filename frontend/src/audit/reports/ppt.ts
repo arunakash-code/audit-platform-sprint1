@@ -7,7 +7,7 @@
  */
 import PptxGenJS from "pptxgenjs";
 import { fileBase, type ReportData } from "./types";
-import { dmy, dmyShort, plural, ratingOf, summarize } from "./summary";
+import { dmy, dmyShort, nextAudit, plural, ratingOf, summarize } from "./summary";
 
 const NAVY = "1F3864";
 const NAVY_CARD = "2B4A80";
@@ -183,8 +183,8 @@ export async function downloadPptReport(r: ReportData) {
       : agreed === obs.length ? `Action plan agreed for all ${plural(obs.length, "observation")}.`
       : `Action plan agreed for ${agreed} of ${plural(obs.length, "observation")}; responses recorded for each.`],
     ["Follow-up", open.length
-      ? `${plural(open.length, "open observation")} to be retested from ${dmy(open[0].target_date)}; status reviewed in the next quarterly audit.`
-      : "All observations closed after retest; status confirmed in the next quarterly audit."],
+      ? `${plural(open.length, "open observation")} to be retested from ${dmy(open[0].target_date)}; status reviewed in the next ${nextAudit(r)}.`
+      : `All observations closed after retest; status confirmed in the next ${nextAudit(r)}.`],
     ["Reporting", `Report shared with ${d.distribution}.${d.exit_meeting_date ? ` Exit meeting held on ${dmy(d.exit_meeting_date)}.` : ""}`],
   ];
   closing.forEach(([title, text], i) => {

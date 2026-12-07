@@ -34,7 +34,7 @@ class MetaController extends Controller
             'options' => [
                 'audit_types' => Engagement::AUDIT_TYPES,
                 'frequencies' => Engagement::FREQUENCIES,
-                'periods' => ['quarterly' => Engagement::periodsFor('quarterly'), 'annual' => Engagement::periodsFor('annual')],
+                'periods' => collect(Engagement::FREQUENCIES)->mapWithKeys(fn ($f) => [$f => Engagement::periodsFor($f)])->all(),
                 'fiscal_years' => collect(range($fy - 3, $fy + 1))->map(fn ($y) => ['value' => $y, 'label' => Engagement::fyLabelFor($y)])->reverse()->values(),
                 'current_fiscal_year' => $fy,
                 'fy_start_month' => Engagement::fyStartMonth(),

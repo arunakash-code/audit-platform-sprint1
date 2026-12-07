@@ -14,7 +14,7 @@ class Engagement extends Model
     use BelongsToTenant, SoftDeletes;
 
     public const AUDIT_TYPES = ['statutory', 'internal'];
-    public const FREQUENCIES = ['quarterly', 'annual'];
+    public const FREQUENCIES = ['quarterly', 'half_yearly', 'annual'];
     public const STATUSES = ['planning', 'in_progress', 'completed'];
 
     protected $fillable = [
@@ -43,7 +43,11 @@ class Engagement extends Model
 
     public static function periodsFor(string $frequency): array
     {
-        return $frequency === 'quarterly' ? ['Q1', 'Q2', 'Q3', 'Q4'] : ['FY'];
+        return match ($frequency) {
+            'quarterly' => ['Q1', 'Q2', 'Q3', 'Q4'],
+            'half_yearly' => ['H1', 'H2'],
+            default => ['FY'],
+        };
     }
 
     public static function fyLabelFor(int $year): string
@@ -58,9 +62,11 @@ class Engagement extends Model
         if ($period === 'FY') {
             return [$fyStart, $fyStart->addYear()->subDay()];
         }
-        $start = $fyStart->addMonths(((int) substr($period, 1) - 1) * 3);
+        // Q1–Q4 are three months each; H1/H2 are six months each.
+        $months = $period[0] === 'H' ? 6 : 3;
+        $start = $fyStart->addMonths(((int) substr($period, 1) - 1) * $months);
 
-        return [$start, $start->addMonths(3)->subDay()];
+        return [$start, $start->addMonths($months)->subDay()];
     }
 
     /** Fiscal year that contains the given date. */

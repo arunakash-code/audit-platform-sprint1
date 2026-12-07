@@ -7,14 +7,68 @@ use App\Models\ControlTest;
 use App\Models\EngagementProcess;
 use App\Services\AuditLogger;
 use App\Services\AuditWorkflow;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /** Step III — the assigned resource tests each control of a process. */
 class TestingController extends Controller
 {
+    /** Query details required for every failure (field => label used in messages). */
+    private const FAIL_REQUIRED = [
+        'failure_reason' => 'description of the failure',
+        'failed_samples' => 'number of samples failed',
+        'management_response' => 'management response',
+        'target_date' => 'timeline for closure',
+        'responsible_person' => 'person responsible',
+    ];
+
+    /**
+     * Control-level query fields from the failed checks: texts are listed per check
+     * ("Check 2: …") when more than one check failed, samples are added up, the timeline
+     * is the earliest date (the query is due for retest from then) and people are listed once each.
+     *
+     * @param  \Illuminate\Support\Collection<int, array>  $checks
+     */
+    public static function combineFailedChecks($checks, array $rows): array
+    {
+        $failed = [];
+        foreach ($checks->values() as $i => $check) {
+            $row = $rows[(string) $check['id']] ?? null;
+            if (($row['result'] ?? null) === 'fail') {
+                $failed[$i + 1] = $row;
+            }
+        }
+        $many = count($failed) > 1;
+        $text = function (string $f) use ($failed, $many) {
+            $parts = [];
+            foreach ($failed as $n => $row) {
+                if (($row[$f] ?? null) !== null) {
+                    $parts[] = $many ? "Check $n: {$row[$f]}" : $row[$f];
+                }
+            }
+
+            return $parts ? implode("\n", $parts) : null;
+        };
+        $agreements = array_values(array_unique(array_map(fn ($r) => $r['management_agreement'] ?? null, $failed)));
+        $dates = array_filter(array_column($failed, 'target_date'));
+        $people = array_values(array_unique(array_filter(array_column($failed, 'responsible_person'))));
+
+        return [
+            'failure_reason' => $text('failure_reason'),
+            'failed_samples' => array_sum(array_map(fn ($r) => (int) ($r['failed_samples'] ?? 0), $failed)) ?: null,
+            'management_response' => $text('management_response'),
+            'recommendation' => $text('recommendation'),
+            // One shared answer is kept; a mix of answers reads as partially agreed.
+            'management_agreement' => count($agreements) === 1 ? $agreements[0] : (array_filter($agreements) ? 'partially_agreed' : null),
+            'target_date' => $dates ? min($dates) : null,
+            'responsible_person' => $people ? Str::limit(implode(', ', $people), 147) : null,
+        ];
+    }
+
     /** Processes assigned to the signed-in user, newest period first. */
     public function myWork(Request $request): JsonResponse
     {
@@ -102,6 +156,14 @@ class TestingController extends Controller
                 'check_results.*.sample_size' => ['nullable', 'integer', 'min:0', 'max:1000000000'],
                 'check_results.*.result' => ['nullable', Rule::in(ControlTest::RESULTS)],
                 'check_results.*.notes' => ['nullable', 'string', 'max:5000'],
+                // Each failed check carries its own query details.
+                'check_results.*.failure_reason' => ['nullable', 'string', 'max:5000'],
+                'check_results.*.failed_samples' => ['nullable', 'integer', 'min:1'],
+                'check_results.*.management_response' => ['nullable', 'string', 'max:5000'],
+                'check_results.*.recommendation' => ['nullable', 'string', 'max:5000'],
+                'check_results.*.management_agreement' => ['nullable', Rule::in(ControlTest::AGREEMENTS)],
+                'check_results.*.target_date' => ['nullable', 'date'],
+                'check_results.*.responsible_person' => ['nullable', 'string', 'max:150'],
             ];
         } else {
             $rules += [
@@ -144,6 +206,26 @@ class TestingController extends Controller
                 if ($row['population'] !== null && $row['sample_size'] !== null && $row['sample_size'] > $row['population']) {
                     $errors["check_results.$id.sample_size"] = "Check $n: samples tested cannot be larger than the population.";
                 }
+                if ($row['result'] === 'fail') {
+                    $str = fn ($k) => isset($r[$k]) && trim((string) $r[$k]) !== '' ? trim((string) $r[$k]) : null;
+                    $row += [
+                        'failure_reason' => $str('failure_reason'),
+                        'failed_samples' => isset($r['failed_samples']) ? (int) $r['failed_samples'] : null,
+                        'management_response' => $str('management_response'),
+                        'recommendation' => $str('recommendation'),
+                        'management_agreement' => $r['management_agreement'] ?? null,
+                        'target_date' => $str('target_date') ? CarbonImmutable::parse($r['target_date'])->format('Y-m-d') : null,
+                        'responsible_person' => $str('responsible_person'),
+                    ];
+                    foreach (self::FAIL_REQUIRED as $f => $label) {
+                        if ($row[$f] === null) {
+                            $errors["check_results.$id.$f"] = "Check $n: enter the $label.";
+                        }
+                    }
+                    if ($row['failed_samples'] !== null && $row['sample_size'] !== null && $row['failed_samples'] > $row['sample_size']) {
+                        $errors["check_results.$id.failed_samples"] = "Check $n: failed samples cannot exceed the samples tested ({$row['sample_size']}).";
+                    }
+                }
                 if (array_filter($row, fn ($v) => $v !== null)) {
                     $rows[$id] = $row;
                 }
@@ -158,7 +240,6 @@ class TestingController extends Controller
             $tested = collect($rows)->filter(fn ($r) => $r['result'] !== null);
             $data['population'] = $tested->max('population');
             $data['sample_size'] = $tested->max('sample_size');
-            $failedSampleCap = collect($rows)->where('result', 'fail')->sum('sample_size');
         } else {
             $data += [
                 'population' => $input['population'] ?? null,
@@ -169,11 +250,13 @@ class TestingController extends Controller
             if (isset($data['population'], $data['sample_size']) && $data['sample_size'] > $data['population']) {
                 $errors['sample_size'] = 'The sample cannot be larger than the population.';
             }
-            $failedSampleCap = $data['sample_size'] ?? 0;
         }
 
-        if ($data['result'] === 'fail') {
-            foreach (['failure_reason', 'failed_samples', 'management_response', 'target_date', 'responsible_person'] as $f) {
+        if ($data['result'] === 'fail' && $perCheck) {
+            // The control's query is built from the details entered on each failed check.
+            $data = array_merge($data, self::combineFailedChecks($checks, $data['check_results']));
+        } elseif ($data['result'] === 'fail') {
+            foreach (array_keys(self::FAIL_REQUIRED) as $f) {
                 if (($input[$f] ?? null) === null || $input[$f] === '') {
                     $errors[$f] = 'Required when the control fails.';
                 }
@@ -182,10 +265,8 @@ class TestingController extends Controller
             // Optional extras used by the report template.
             $data['recommendation'] = ($input['recommendation'] ?? '') !== '' ? $input['recommendation'] : null;
             $data['management_agreement'] = $input['management_agreement'] ?? null;
-            if (($input['failed_samples'] ?? null) !== null && $input['failed_samples'] > $failedSampleCap) {
-                $errors['failed_samples'] = $perCheck
-                    ? "Failed samples cannot exceed the samples tested on the failed checks ($failedSampleCap)."
-                    : 'Failed samples cannot exceed the samples tested.';
+            if (($input['failed_samples'] ?? null) !== null && $input['failed_samples'] > ($data['sample_size'] ?? 0)) {
+                $errors['failed_samples'] = 'Failed samples cannot exceed the samples tested.';
             }
         } else {
             // Passing (or not yet complete) controls carry no query.

@@ -18,7 +18,7 @@ export type Engagement = {
   client_id: number;
   client?: { id: number; name: string } & Partial<Client>;
   audit_type: "statutory" | "internal";
-  frequency: "quarterly" | "annual";
+  frequency: "quarterly" | "half_yearly" | "annual";
   fiscal_year: number;
   period: string;
   period_start: string;
@@ -59,7 +59,21 @@ export type CheckResult = {
   sample_size: number | null;
   result: "pass" | "fail" | null;
   notes: string | null;
+} & Partial<CheckFailure>;
+
+/** Query details recorded on each failed check. */
+export type CheckFailure = {
+  failure_reason: string | null;
+  failed_samples: number | null;
+  management_response: string | null;
+  recommendation: string | null;
+  management_agreement: "agreed" | "partially_agreed" | "not_agreed" | null;
+  target_date: string | null;
+  responsible_person: string | null;
 };
+
+/** A failed check of a query, numbered as in the control's checklist. */
+export type FailedCheck = CheckFailure & { n: number; description: string; sample_size: number | null };
 
 export type Snapshot = {
   risk_id: number;
@@ -145,6 +159,7 @@ export type QueryRow = {
   risk_description: string | null;
   responsible_person: string | null;
   target_date: string | null;
+  failed_checks?: FailedCheck[];
   days_to_target: number | null;
   query_status: "open" | "closed";
   retest_count: number;

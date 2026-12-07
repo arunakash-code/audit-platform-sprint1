@@ -70,21 +70,61 @@ class PerCheckTestingTest extends TestCase
         $checks[$ids[0]] = ['population' => 10, 'sample_size' => 8, 'result' => 'pass'];
         $checks[$ids[1]] = ['population' => 12, 'sample_size' => 4, 'result' => 'fail', 'notes' => '1 missing approval'];
 
+        // The failed check needs its own query details.
         $this->saveTest($t, ['check_results' => $checks])
             ->assertStatus(422)
-            ->assertJsonValidationErrors(['failure_reason', 'failed_samples', 'management_response', 'target_date', 'responsible_person']);
+            ->assertJsonValidationErrors(collect(['failure_reason', 'failed_samples', 'management_response', 'target_date', 'responsible_person'])
+                ->map(fn ($f) => "check_results.{$ids[1]}.$f")->all());
 
-        $this->saveTest($t, ['check_results' => $checks, 'failure_reason' => 'Approval missing', 'failed_samples' => 5,
-            'management_response' => 'Will fix', 'target_date' => now()->addDays(10)->toDateString(), 'responsible_person' => 'AP lead'])
+        $details = ['failure_reason' => 'Approval missing', 'failed_samples' => 5, 'management_response' => 'Will fix',
+            'target_date' => now()->addDays(10)->toDateString(), 'responsible_person' => 'AP lead'];
+        $checks[$ids[1]] += $details;
+        $this->saveTest($t, ['check_results' => $checks])
             ->assertStatus(422)
-            ->assertJsonValidationErrors(['failed_samples']);
+            ->assertJsonValidationErrors(["check_results.{$ids[1]}.failed_samples"]);
 
-        $this->saveTest($t, ['check_results' => $checks, 'failure_reason' => 'Approval missing', 'failed_samples' => 1,
-            'management_response' => 'Will fix', 'target_date' => now()->addDays(10)->toDateString(), 'responsible_person' => 'AP lead'])
+        $checks[$ids[1]]['failed_samples'] = 1;
+        $this->saveTest($t, ['check_results' => $checks])
             ->assertOk()
             ->assertJsonPath('data.test.result', 'fail')
             ->assertJsonPath('data.test.query_status', 'open')
-            ->assertJsonPath("data.test.check_results.{$ids[1]}.result", 'fail');
+            ->assertJsonPath('data.test.failure_reason', 'Approval missing')
+            ->assertJsonPath('data.test.responsible_person', 'AP lead')
+            ->assertJsonPath("data.test.check_results.{$ids[1]}.result", 'fail')
+            ->assertJsonPath("data.test.check_results.{$ids[1]}.responsible_person", 'AP lead');
+    }
+
+    public function test_each_failed_check_keeps_its_own_details_and_the_query_combines_them(): void
+    {
+        $t = $this->untestedControl();
+        $ids = collect($t->snapshot['checks'])->pluck('id')->map(fn ($i) => (string) $i)->all();
+        $checks = collect($ids)->mapWithKeys(fn ($id) => [$id => ['notes' => 'Not required this period']])->all();
+        $checks[$ids[0]] = ['population' => 10, 'sample_size' => 5, 'result' => 'fail', 'failure_reason' => 'No approval', 'failed_samples' => 2,
+            'management_response' => 'Approvals enforced', 'target_date' => now()->addDays(30)->toDateString(), 'responsible_person' => 'AP lead', 'management_agreement' => 'agreed'];
+        $checks[$ids[1]] = ['population' => 10, 'sample_size' => 4, 'result' => 'fail', 'failure_reason' => 'No evidence', 'failed_samples' => 1,
+            'management_response' => 'Evidence filed', 'target_date' => now()->addDays(10)->toDateString(), 'responsible_person' => 'Finance head', 'management_agreement' => 'not_agreed'];
+
+        $this->saveTest($t, ['check_results' => $checks])
+            ->assertOk()
+            ->assertJsonPath('data.test.failure_reason', "Check 1: No approval\nCheck 2: No evidence")
+            ->assertJsonPath('data.test.management_response', "Check 1: Approvals enforced\nCheck 2: Evidence filed")
+            ->assertJsonPath('data.test.failed_samples', 3)
+            ->assertJsonPath('data.test.target_date', now()->addDays(10)->toDateString())
+            ->assertJsonPath('data.test.responsible_person', 'AP lead, Finance head')
+            ->assertJsonPath('data.test.management_agreement', 'partially_agreed')
+            ->assertJsonPath("data.test.check_results.{$ids[0]}.target_date", now()->addDays(30)->toDateString());
+
+        $owner = User::where('email', 'owner@example.test')->first();
+        $q = collect($this->actingAs($owner)->getJson('http://localhost/api/v1/audit/queries?status=all')->json('data'))->firstWhere('id', $t->id);
+        $this->assertCount(2, $q['failed_checks']);
+        $this->assertSame('Finance head', $q['failed_checks'][1]['responsible_person']);
+    }
+
+    public function test_half_yearly_engagements_use_six_month_periods(): void
+    {
+        [$start, $end] = \App\Models\Engagement::periodDates(2026, 'H2');
+        $this->assertSame(['2026-10-01', '2027-03-31'], [$start->toDateString(), $end->toDateString()]);
+        $this->assertSame(['H1', 'H2'], \App\Models\Engagement::periodsFor('half_yearly'));
     }
 
     public function test_check_figures_are_validated(): void

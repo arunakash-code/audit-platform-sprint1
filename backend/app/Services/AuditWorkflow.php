@@ -181,6 +181,25 @@ class AuditWorkflow
      * Older records stored a plain "done" boolean per check; those inherit the
      * control-level figures so historical results still display correctly.
      */
+    /** Query details stored on each failed check. */
+    public const CHECK_FAIL_FIELDS = ['failure_reason', 'failed_samples', 'management_response', 'recommendation', 'management_agreement', 'target_date', 'responsible_person'];
+
+    /** Failed checks of a control with their own query details, in checklist order. */
+    public static function failedChecks(ControlTest $t): array
+    {
+        $results = self::checkResults($t);
+        $out = [];
+        foreach (array_values($t->snapshot['checks'] ?? []) as $i => $check) {
+            $r = $results[(string) $check['id']] ?? null;
+            if (($r['result'] ?? null) === 'fail') {
+                $out[] = ['n' => $i + 1, 'description' => $check['description'] ?? '', 'sample_size' => $r['sample_size']]
+                    + array_intersect_key($r, array_flip(self::CHECK_FAIL_FIELDS));
+            }
+        }
+
+        return $out;
+    }
+
     public static function checkResults(ControlTest $t): array
     {
         $out = [];
@@ -192,6 +211,11 @@ class AuditWorkflow
                     'result' => in_array($value['result'] ?? null, ControlTest::RESULTS, true) ? $value['result'] : null,
                     'notes' => isset($value['notes']) && $value['notes'] !== '' ? (string) $value['notes'] : null,
                 ];
+                if (($value['result'] ?? null) === 'fail') {
+                    foreach (self::CHECK_FAIL_FIELDS as $f) {
+                        $out[(string) $id][$f] = $value[$f] ?? null;
+                    }
+                }
             } elseif ($value) {
                 $out[(string) $id] = [
                     'population' => $t->population,
@@ -266,6 +290,7 @@ class AuditWorkflow
             'risk_description' => $s['risk_description'] ?? null,
             'responsible_person' => $t->responsible_person,
             'target_date' => $t->target_date?->format('Y-m-d'),
+            'failed_checks' => self::failedChecks($t),
             'days_to_target' => $days,
             'query_status' => $t->query_status,
             'retest_count' => count($t->retests ?? []),

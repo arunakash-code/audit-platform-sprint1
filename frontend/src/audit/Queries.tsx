@@ -115,7 +115,7 @@ function QueryDrawer({ q, onClose }: { q: QueryRow; onClose: () => void }) {
     ["Control", `${q.control_code} · ${q.control_title}`],
     ["Samples failed", `${q.failed_samples} of ${q.sample_size} tested`],
     ["Person responsible", q.responsible_person],
-    ["Timeline for closure", <>{fmtDate(q.target_date)} <DueBadge days={q.days_to_target} closed={q.query_status === "closed"} /></>],
+    [(q.failed_checks?.length ?? 0) > 1 ? "Earliest closure date" : "Timeline for closure", <>{fmtDate(q.target_date)} <DueBadge days={q.days_to_target} closed={q.query_status === "closed"} /></>],
     ["Tested by", `${q.assignee ?? "—"} on ${fmtDate(q.tested_at)}`],
   ];
   return (
@@ -125,14 +125,41 @@ function QueryDrawer({ q, onClose }: { q: QueryRow; onClose: () => void }) {
         <dl className="grid gap-x-4 gap-y-2 text-sm sm:grid-cols-[160px_1fr]">
           {rows.map(([k, v]) => (<div key={k} className="contents"><dt className="text-muted">{k}</dt><dd>{v}</dd></div>))}
         </dl>
-        <div>
-          <p className="mb-1 text-xs font-medium text-ink-2">Reason for failure</p>
-          <p className="whitespace-pre-line rounded-lg bg-danger-soft/50 p-3 text-sm">{q.failure_reason}</p>
-        </div>
-        <div>
-          <p className="mb-1 text-xs font-medium text-ink-2">Management response</p>
-          <p className="whitespace-pre-line rounded-lg bg-paper p-3 text-sm">{q.management_response}</p>
-        </div>
+        {(q.failed_checks?.length ?? 0) > 1 && (
+          <div>
+            <p className="mb-2 text-xs font-medium text-ink-2">Failed checks</p>
+            <ol className="space-y-2">
+              {q.failed_checks!.map((c) => (
+                <li key={c.n} className="rounded-lg border border-danger/25 p-3 text-sm">
+                  <p className="font-medium"><span className="mr-1.5 font-mono text-[11px] text-muted">{c.n}.</span>{c.description}</p>
+                  <dl className="mt-2 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-[140px_1fr]">
+                    {([
+                      ["Failure", c.failure_reason],
+                      ["Samples failed", c.failed_samples != null ? `${c.failed_samples} of ${c.sample_size ?? "—"} tested` : null],
+                      ["Management response", c.management_response],
+                      ["Person responsible", c.responsible_person],
+                      ["Timeline for closure", c.target_date ? fmtDate(c.target_date) : null],
+                    ] as [string, string | null][]).map(([k, v]) => (
+                      <div key={k} className="contents"><dt className="text-muted">{k}</dt><dd className="whitespace-pre-line">{v ?? "—"}</dd></div>
+                    ))}
+                  </dl>
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+        {(q.failed_checks?.length ?? 0) <= 1 && (
+          <>
+            <div>
+              <p className="mb-1 text-xs font-medium text-ink-2">Reason for failure</p>
+              <p className="whitespace-pre-line rounded-lg bg-danger-soft/50 p-3 text-sm">{q.failure_reason}</p>
+            </div>
+            <div>
+              <p className="mb-1 text-xs font-medium text-ink-2">Management response</p>
+              <p className="whitespace-pre-line rounded-lg bg-paper p-3 text-sm">{q.management_response}</p>
+            </div>
+          </>
+        )}
         <RetestHistory retests={q.retests} />
         {q.query_status === "open" && canTest(q.assigned_to) && <RetestForm testId={q.id} />}
       </div>

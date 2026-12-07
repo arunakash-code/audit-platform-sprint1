@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ChevronLeft, CircleDashed, CircleMinus, Copy, Eye, ListChecks, XCircle } from "lucide-react";
 import { api, apiError, type ValidationErrors } from "../lib/api";
 import { Alert, Badge, Button, Card, Drawer, Field, Input, LoadingBlock, Select, Textarea, cx } from "../components/ui";
-import type { CheckResult, ControlTest, EngagementProcess, RiskGroup } from "./types";
+import type { CheckFailure, CheckResult, ControlTest, EngagementProcess, RiskGroup } from "./types";
 import { RatingBadge, StatusBadge, TestProgress, fmtDate, humanize } from "./shared";
 import { ResultToggle, RetestForm, RetestHistory } from "./QueryParts";
 
@@ -122,9 +122,30 @@ export default function ProcessTesting() {
 
 const asStr = (n: number | null | undefined) => (n === null || n === undefined ? "" : String(n));
 
-type CheckForm = { population: string; sample_size: string; result: string; notes: string };
-const toCheckForm = (r?: CheckResult): CheckForm => ({
+/** Query details for a failure — entered on each failed check, or on the control when it has no checks. */
+type FailForm = {
+  failure_reason: string; failed_samples: string; management_response: string; recommendation: string;
+  management_agreement: string; target_date: string; responsible_person: string;
+};
+const toFailForm = (r?: Partial<CheckFailure> | null): FailForm => ({
+  failure_reason: r?.failure_reason ?? "", failed_samples: asStr(r?.failed_samples), management_response: r?.management_response ?? "",
+  recommendation: r?.recommendation ?? "", management_agreement: r?.management_agreement ?? "",
+  target_date: r?.target_date ?? "", responsible_person: r?.responsible_person ?? "",
+});
+const failPayload = (f: FailForm) => ({
+  failure_reason: f.failure_reason.trim() || null, failed_samples: f.failed_samples === "" ? null : Number(f.failed_samples),
+  management_response: f.management_response.trim() || null, recommendation: f.recommendation.trim() || null,
+  management_agreement: f.management_agreement || null, target_date: f.target_date || null, responsible_person: f.responsible_person.trim() || null,
+});
+
+type CheckForm = { population: string; sample_size: string; result: string; notes: string } & FailForm;
+/**
+ * Failures recorded before details moved onto each check only have control-level details:
+ * those are offered as the starting point for the failed checks.
+ */
+const toCheckForm = (r: CheckResult | undefined, legacy: ControlTest): CheckForm => ({
   population: asStr(r?.population), sample_size: asStr(r?.sample_size), result: r?.result ?? "", notes: r?.notes ?? "",
+  ...toFailForm(r?.result === "fail" && !r.failure_reason && legacy.result === "fail" ? legacy : r),
 });
 
 /**
@@ -147,24 +168,26 @@ function ControlDrawer({ test: t, canTest, onClose, onSavedNext }: { test: Contr
   const [form, setForm] = useState({
     // Controls without a checklist are still recorded at control level.
     population: asStr(t.population), sample_size: asStr(t.sample_size), result: t.result ?? "", test_notes: t.test_notes ?? "",
-    failure_reason: t.failure_reason ?? "", failed_samples: asStr(t.failed_samples), management_response: t.management_response ?? "",
-    target_date: t.target_date ?? "", responsible_person: t.responsible_person ?? "",
-    recommendation: t.recommendation ?? "", management_agreement: t.management_agreement ?? "",
+    ...toFailForm(t),
   });
   const [checks, setChecks] = useState<Record<string, CheckForm>>(
-    () => Object.fromEntries(s.checks.map((c) => [String(c.id), toCheckForm(t.check_results[c.id])])),
+    () => Object.fromEntries(s.checks.map((c) => [String(c.id), toCheckForm(t.check_results[c.id], t)])),
   );
   const [errors, setErrors] = useState<ValidationErrors>({});
   const [error, setError] = useState("");
   const [showRetest, setShowRetest] = useState(false);
-  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
-  const setCheck = (id: number, patch: Partial<CheckForm>) => setChecks((c) => ({ ...c, [id]: { ...c[id], ...patch } }));
+  // Editing a field clears its validation message.
+  const clearErrors = (keys: string[]) => setErrors((e) => (keys.some((k) => k in e) ? Object.fromEntries(Object.entries(e).filter(([k]) => !keys.includes(k))) : e));
+  const set = (patch: Partial<typeof form>) => { setForm((f) => ({ ...f, ...patch })); clearErrors(Object.keys(patch)); };
+  const setCheck = (id: number, patch: Partial<CheckForm>) => {
+    setChecks((c) => ({ ...c, [id]: { ...c[id], ...patch } }));
+    clearErrors(Object.keys(patch).map((k) => `check_results.${id}.${k}`));
+  };
   const num = (v: string) => (v === "" ? null : Number(v));
 
   const rows = s.checks.map((c) => checks[c.id]);
   const result = perCheck ? deriveResult(rows) : form.result;
   const tested = rows.filter((r) => r.result).length;
-  const failedCap = rows.filter((r) => r.result === "fail").reduce((n, r) => n + (Number(r.sample_size) || 0), 0);
   const firstPopulation = rows[0]?.population ?? "";
   const canCopyPopulation = editable && perCheck && s.checks.length > 1 && firstPopulation !== "" && rows.some((r) => r.population !== firstPopulation);
 
@@ -191,16 +214,17 @@ function ControlDrawer({ test: t, canTest, onClose, onSavedNext }: { test: Contr
         ? {
             check_results: Object.fromEntries(s.checks.map((c) => {
               const r = checks[c.id];
-              return [c.id, { population: num(r.population), sample_size: num(r.sample_size), result: r.result || null, notes: r.notes.trim() || null }];
+              return [c.id, {
+                population: num(r.population), sample_size: num(r.sample_size), result: r.result || null, notes: r.notes.trim() || null,
+                ...(r.result === "fail" ? failPayload(r) : {}),
+              }];
             })),
             test_notes: t.test_notes,
           }
-        : { population: num(form.population), sample_size: num(form.sample_size), result: form.result || null, test_notes: form.test_notes || null }),
-      ...(result === "fail" ? {
-        failure_reason: form.failure_reason, failed_samples: num(form.failed_samples), management_response: form.management_response,
-        target_date: form.target_date || null, responsible_person: form.responsible_person,
-        recommendation: form.recommendation.trim() || null, management_agreement: form.management_agreement || null,
-      } : {}),
+        : {
+            population: num(form.population), sample_size: num(form.sample_size), result: form.result || null, test_notes: form.test_notes || null,
+            ...(form.result === "fail" ? failPayload(form) : {}),
+          }),
     }),
     onSuccess: async (_r, next) => {
       await qc.invalidateQueries({ queryKey: ["audit"] });
@@ -296,13 +320,23 @@ function ControlDrawer({ test: t, canTest, onClose, onSavedNext }: { test: Contr
                         error={checkErr(c.id, "notes")}
                         className="sm:col-span-3">
                         <Textarea rows={2} value={r.notes} aria-required={!r.result}
-                          placeholder={r.result === "fail" ? "What was wrong with the samples?" : r.result === "pass" ? "Evidence inspected, exceptions noted…" : "Why was this check not tested? e.g. no transactions in the period, evidence not provided…"}
+                          placeholder={r.result === "fail" ? "Testing performed, evidence inspected…" : r.result === "pass" ? "Evidence inspected, exceptions noted…" : "Why was this check not tested? e.g. no transactions in the period, evidence not provided…"}
                           onChange={(e) => {
                             setCheck(c.id, { notes: e.target.value });
                             if (checkErr(c.id, "notes")) setErrors(({ [`check_results.${c.id}.notes`]: _drop, ...rest }) => rest);
                           }} />
                       </Field>
                     </fieldset>
+                    {r.result === "fail" && (
+                      <fieldset disabled={!editable} className="mx-4 mb-4 rounded-lg border border-danger/25 bg-danger-soft/40 p-4">
+                        <p className="mb-3 text-sm font-medium text-danger">Failure details · check {i + 1}</p>
+                        <FailureFields
+                          value={r}
+                          onChange={(patch) => setCheck(c.id, patch)}
+                          error={(f) => checkErr(c.id, f)}
+                          maxFailed={Number(r.sample_size) || undefined} />
+                      </fieldset>
+                    )}
                   </li>
                 );
               })}
@@ -320,37 +354,17 @@ function ControlDrawer({ test: t, canTest, onClose, onSavedNext }: { test: Contr
           </fieldset>
         )}
 
-        {result === "fail" && (
+        {result === "fail" && (perCheck ? (
+          <Alert tone="red">
+            {rows.filter((r) => r.result === "fail").length > 1 ? "These failed checks raise" : "This failed check raises"} query{" "}
+            {t.query_status ? <span className="font-mono text-xs">{t.reference}</span> : "for this control"}. Each failed check carries its own failure details above.
+          </Alert>
+        ) : (
           <fieldset disabled={!editable} className="space-y-4 rounded-lg border border-danger/25 bg-danger-soft/40 p-4">
-            <div>
-              <p className="text-sm font-medium text-danger">Query details {t.query_status && <span className="ml-1 font-mono text-xs">{t.reference}</span>}</p>
-              {perCheck && <p className="mt-0.5 text-xs text-muted">A failed check fails this control and raises a query for management to respond to.</p>}
-            </div>
-            <Field label="Reason for failure" error={errors.failure_reason?.[0]}><Textarea rows={3} value={form.failure_reason} onChange={(e) => set({ failure_reason: e.target.value })} /></Field>
-            <Field label="Number of samples failed" error={errors.failed_samples?.[0]} className="max-w-[16rem]"
-              hint={perCheck && failedCap > 0 ? `Up to ${failedCap} (samples tested on failed checks)` : undefined}>
-              <Input type="number" min={1} value={form.failed_samples} onChange={(e) => set({ failed_samples: e.target.value })} />
-            </Field>
-            <Field label="Recommendation (optional)" error={errors.recommendation?.[0]} hint="Corrective action you recommend. Shown in the report; a standard recommendation is used if left blank.">
-              <Textarea rows={2} value={form.recommendation} onChange={(e) => set({ recommendation: e.target.value })} />
-            </Field>
-            <div className="grid gap-3 sm:grid-cols-[200px_1fr]">
-              <Field label="Management agrees?" error={errors.management_agreement?.[0]}>
-                <Select value={form.management_agreement} onChange={(e) => set({ management_agreement: e.target.value })}>
-                  <option value="">Not stated</option>
-                  <option value="agreed">Agreed</option>
-                  <option value="partially_agreed">Partially agreed</option>
-                  <option value="not_agreed">Not agreed</option>
-                </Select>
-              </Field>
-              <Field label="Management response" error={errors.management_response?.[0]}><Textarea rows={3} value={form.management_response} onChange={(e) => set({ management_response: e.target.value })} /></Field>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Timeline for closure" error={errors.target_date?.[0]} hint="The query appears in 'Due for retest' from this date."><Input type="date" value={form.target_date} onChange={(e) => set({ target_date: e.target.value })} /></Field>
-              <Field label="Person responsible" error={errors.responsible_person?.[0]}><Input value={form.responsible_person} onChange={(e) => set({ responsible_person: e.target.value })} /></Field>
-            </div>
+            <p className="text-sm font-medium text-danger">Query details {t.query_status && <span className="ml-1 font-mono text-xs">{t.reference}</span>}</p>
+            <FailureFields value={form} onChange={set} error={(f) => errors[f]?.[0]} maxFailed={Number(form.sample_size) || undefined} />
           </fieldset>
-        )}
+        ))}
 
         {!editable && <ResultSummary result={result} tested={tested} total={s.checks.length} perCheck={perCheck} />}
         {t.tested_by && <p className="text-xs text-muted">Recorded by {t.tested_by.name} on {fmtDate(t.tested_at)}</p>}
@@ -366,6 +380,46 @@ function ControlDrawer({ test: t, canTest, onClose, onSavedNext }: { test: Contr
         )}
       </div>
     </Drawer>
+  );
+}
+
+/** Description of the failure, samples failed, recommendation, management response, timeline and person responsible. */
+function FailureFields({ value: v, onChange, error, maxFailed }: {
+  value: FailForm; onChange: (patch: Partial<FailForm>) => void; error: (f: keyof FailForm) => string | undefined; maxFailed?: number;
+}) {
+  return (
+    <div className="space-y-4">
+      <Field label="Description of failure" error={error("failure_reason")}>
+        <Textarea rows={2} value={v.failure_reason} placeholder="What was wrong, and in which samples?" onChange={(e) => onChange({ failure_reason: e.target.value })} />
+      </Field>
+      <Field label="Number of samples failed" error={error("failed_samples")} className="max-w-[16rem]" hint={maxFailed ? `Up to ${maxFailed} (samples tested)` : undefined}>
+        <Input type="number" min={1} max={maxFailed} value={v.failed_samples} onChange={(e) => onChange({ failed_samples: e.target.value })} />
+      </Field>
+      <Field label="Recommendation (optional)" error={error("recommendation")} hint="Shown in the report; a standard recommendation is used if left blank.">
+        <Textarea rows={2} value={v.recommendation} onChange={(e) => onChange({ recommendation: e.target.value })} />
+      </Field>
+      <div className="grid gap-3 sm:grid-cols-[200px_1fr]">
+        <Field label="Management agrees?" error={error("management_agreement")}>
+          <Select value={v.management_agreement} onChange={(e) => onChange({ management_agreement: e.target.value })}>
+            <option value="">Not stated</option>
+            <option value="agreed">Agreed</option>
+            <option value="partially_agreed">Partially agreed</option>
+            <option value="not_agreed">Not agreed</option>
+          </Select>
+        </Field>
+        <Field label="Management response" error={error("management_response")}>
+          <Textarea rows={2} value={v.management_response} onChange={(e) => onChange({ management_response: e.target.value })} />
+        </Field>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Timeline for closure" error={error("target_date")} hint="Due for retest from this date.">
+          <Input type="date" value={v.target_date} onChange={(e) => onChange({ target_date: e.target.value })} />
+        </Field>
+        <Field label="Person responsible" error={error("responsible_person")}>
+          <Input value={v.responsible_person} onChange={(e) => onChange({ responsible_person: e.target.value })} />
+        </Field>
+      </div>
+    </div>
   );
 }
 
