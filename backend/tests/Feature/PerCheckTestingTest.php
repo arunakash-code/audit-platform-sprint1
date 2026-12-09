@@ -94,6 +94,26 @@ class PerCheckTestingTest extends TestCase
             ->assertJsonPath("data.test.check_results.{$ids[1]}.responsible_person", 'AP lead');
     }
 
+    public function test_older_screens_sending_control_level_failure_details_still_save(): void
+    {
+        $t = $this->untestedControl();
+        $ids = collect($t->snapshot['checks'])->pluck('id')->map(fn ($i) => (string) $i)->all();
+        $checks = collect($ids)->mapWithKeys(fn ($id) => [$id => ['population' => 10, 'sample_size' => 4, 'result' => 'fail', 'notes' => null]])->all();
+        $base = ['check_results' => $checks, 'failure_reason' => 'Approval missing', 'management_response' => 'Will fix',
+            'target_date' => now()->addDays(10)->toDateString(), 'responsible_person' => 'AP lead'];
+
+        $this->saveTest($t, $base + ['failed_samples' => 4 * count($ids) + 1])
+            ->assertStatus(422)->assertJsonValidationErrors(['failed_samples']);
+
+        $this->saveTest($t, $base + ['failed_samples' => 3])
+            ->assertOk()
+            ->assertJsonPath('data.test.result', 'fail')
+            ->assertJsonPath('data.test.query_status', 'open')
+            ->assertJsonPath('data.test.failure_reason', 'Approval missing')
+            ->assertJsonPath('data.test.failed_samples', 3)
+            ->assertJsonPath("data.test.check_results.{$ids[0]}.responsible_person", 'AP lead');
+    }
+
     public function test_each_failed_check_keeps_its_own_details_and_the_query_combines_them(): void
     {
         $t = $this->untestedControl();

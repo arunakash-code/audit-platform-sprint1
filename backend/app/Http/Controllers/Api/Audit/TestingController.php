@@ -184,6 +184,9 @@ class TestingController extends Controller
             // Keep only known checks, in the checklist's order.
             $raw = $input['check_results'] ?? [];
             $rows = [];
+            $legacyFailures = [];
+            // Older screens send the failure details once, at control level.
+            $sentControlDetails = collect(array_keys(self::FAIL_REQUIRED))->contains(fn ($k) => ($input[$k] ?? '') !== '' && $input[$k] !== null);
             foreach ($checks as $i => $check) {
                 $id = (string) $check['id'];
                 $r = $raw[$id] ?? [];
@@ -206,7 +209,12 @@ class TestingController extends Controller
                 if ($row['population'] !== null && $row['sample_size'] !== null && $row['sample_size'] > $row['population']) {
                     $errors["check_results.$id.sample_size"] = "Check $n: samples tested cannot be larger than the population.";
                 }
-                if ($row['result'] === 'fail') {
+                $hasOwnDetails = collect(array_keys(self::FAIL_REQUIRED))->push('recommendation', 'management_agreement')
+                    ->contains(fn ($k) => isset($r[$k]) && trim((string) $r[$k]) !== '');
+                if ($row['result'] === 'fail' && !$hasOwnDetails && $sentControlDetails) {
+                    // Older screens send the failure details once for the whole control: accept those.
+                    $legacyFailures[] = $id;
+                } elseif ($row['result'] === 'fail') {
                     $str = fn ($k) => isset($r[$k]) && trim((string) $r[$k]) !== '' ? trim((string) $r[$k]) : null;
                     $row += [
                         'failure_reason' => $str('failure_reason'),
@@ -252,7 +260,10 @@ class TestingController extends Controller
             }
         }
 
-        if ($data['result'] === 'fail' && $perCheck) {
+        // Control-level details: controls without checks, or failed checks sent without their own details.
+        $controlLevel = !$perCheck || !empty($legacyFailures);
+
+        if ($data['result'] === 'fail' && $perCheck && !$controlLevel) {
             // The control's query is built from the details entered on each failed check.
             $data = array_merge($data, self::combineFailedChecks($checks, $data['check_results']));
         } elseif ($data['result'] === 'fail') {
@@ -265,8 +276,19 @@ class TestingController extends Controller
             // Optional extras used by the report template.
             $data['recommendation'] = ($input['recommendation'] ?? '') !== '' ? $input['recommendation'] : null;
             $data['management_agreement'] = $input['management_agreement'] ?? null;
-            if (($input['failed_samples'] ?? null) !== null && $input['failed_samples'] > ($data['sample_size'] ?? 0)) {
-                $errors['failed_samples'] = 'Failed samples cannot exceed the samples tested.';
+            $cap = $perCheck
+                ? collect($data['check_results'])->where('result', 'fail')->sum('sample_size')
+                : ($data['sample_size'] ?? 0);
+            if (($input['failed_samples'] ?? null) !== null && $input['failed_samples'] > $cap) {
+                $errors['failed_samples'] = $perCheck
+                    ? "Failed samples cannot exceed the samples tested on the failed checks ($cap)."
+                    : 'Failed samples cannot exceed the samples tested.';
+            }
+            // Copy the control's details onto failed checks that have none, so each failure shows them.
+            foreach ($legacyFailures ?? [] as $id) {
+                foreach (AuditWorkflow::CHECK_FAIL_FIELDS as $f) {
+                    $data['check_results'][$id][$f] = $f === 'failed_samples' && count($legacyFailures) > 1 ? null : $data[$f];
+                }
             }
         } else {
             // Passing (or not yet complete) controls carry no query.
